@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Baton Metronome</title>
+<meta name="description" content="A simple metronome with a conductor's baton view: beat 1 down, 2 left, 3 right, 4 up. Different tone on beat 1, optional soft 'and'.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Metronome">
+<meta name="theme-color" content="#eef1f5">
+<style>
+/* Layout: one centered column. Mode switch, one fixed-size display box, tempo controls, Start. */
+:root {
+  --paper: #eef1f5;
+  --card: #ffffff;
+  --ink: #14202b;
+  --muted: #5d6b79;
+  --line: #c9d1da;
+  --accent: #2457d6;
+  --down: #d93a1f;
+  --on-fill: #ffffff;
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #0e151c; --card: #17212b; --ink: #e7edf3; --muted: #93a2b1;
+    --line: #2c3a47; --accent: #6f9cff; --down: #ff6c50; --on-fill: #0e151c;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --paper: #0e151c; --card: #17212b; --ink: #e7edf3; --muted: #93a2b1;
+  --line: #2c3a47; --accent: #6f9cff; --down: #ff6c50; --on-fill: #0e151c;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--paper); color: var(--ink); font-family: var(--font);
+  display: flex; justify-content: center; align-items: flex-start;
+  padding: max(16px, env(safe-area-inset-top)) 16px max(20px, env(safe-area-inset-bottom));
+  -webkit-tap-highlight-color: transparent;
+  overflow-y: auto;
+}
+main { width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 14px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 14px; }
+
+/* One fixed-size display box: the mode only changes what is inside it, so nothing below it moves. */
+#box { height: clamp(300px, 44vh, 420px); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; overflow: hidden; }
+#stage { display: block; flex: 1 1 0; min-height: 0; width: 100%; }
+#big { display: none; flex: 1 1 0; min-height: 0; place-items: center; font: 800 clamp(110px, 30vh, 200px)/1 var(--font); color: var(--line); font-variant-numeric: tabular-nums; transition: color .05s; }
+#big.on { color: var(--accent); }
+#big.on.d { color: var(--down); }
+#box[data-mode="linear"] #stage { display: none; }
+#box[data-mode="linear"] #big { display: grid; }
+#box[data-mode="baton"] #count { display: none; }
+.axis { stroke: var(--ink); stroke-width: 0.022; stroke-linecap: round; opacity: .85; }
+.curve { fill: none; stroke: var(--ink); stroke-width: 0.022; stroke-linecap: round; opacity: .85; }
+.lbl { font: 700 0.15px var(--font); fill: var(--muted); text-anchor: middle; dominant-baseline: central; transition: fill .08s; }
+.lbl.on { fill: var(--accent); }
+.lbl.on.d { fill: var(--down); }
+#baton { fill: var(--accent); }
+#baton.d { fill: var(--down); }
+.trail { fill: var(--accent); }
+
+/* Count chips */
+#count { display: flex; flex: none; justify-content: center; align-items: center; gap: 4px; }
+.chip {
+  width: 42px; height: 42px; border-radius: 50%; border: 2px solid var(--line);
+  display: grid; place-items: center; font-weight: 700; font-size: 20px; color: var(--muted);
+  font-variant-numeric: tabular-nums; transition: background .05s, border-color .05s, color .05s;
+}
+.chip.and { width: 22px; height: 22px; font-size: 13px; border-width: 1.5px; opacity: .25; }
+.show-and .chip.and { opacity: 1; }
+.chip.on { background: var(--accent); border-color: var(--accent); color: var(--on-fill); }
+.chip.on.d { background: var(--down); border-color: var(--down); }
+.chip.and.on { background: var(--muted); border-color: var(--muted); }
+
+/* Tempo */
+#tempoRow { display: flex; align-items: center; justify-content: center; gap: 12px; }
+.step {
+  width: 56px; height: 56px; border-radius: 50%; border: 1.5px solid var(--line); background: var(--paper);
+  color: var(--ink); font-size: 28px; font-weight: 500; line-height: 1; cursor: pointer; touch-action: manipulation;
+  user-select: none; -webkit-user-select: none;
+}
+.step:active { background: var(--line); }
+#bpmWrap { text-align: center; min-width: 120px; }
+#bpm {
+  width: 120px; font: 700 52px/1 var(--font); font-variant-numeric: tabular-nums; text-align: center;
+  color: var(--ink); background: transparent; border: 0; border-bottom: 2px solid var(--line);
+  padding: 2px 0; border-radius: 0; -moz-appearance: textfield; appearance: textfield;
+}
+#bpm::-webkit-outer-spin-button, #bpm::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+#bpm:focus { outline: none; border-bottom-color: var(--accent); }
+#unit { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-top: 6px; }
+#term { font-style: italic; }
+#slider { width: 100%; margin: 14px 0 0; accent-color: var(--accent); height: 28px; }
+
+.row { display: flex; gap: 10px; align-items: stretch; }
+#go {
+  flex: 1; height: 58px; border: 0; border-radius: 16px; background: var(--accent); color: var(--on-fill);
+  font: 700 19px var(--font); cursor: pointer; touch-action: manipulation;
+}
+#go.running { background: var(--down); }
+#andBtn {
+  height: 58px; padding: 0 18px; border-radius: 16px; border: 1.5px solid var(--line); background: var(--card);
+  color: var(--ink); font: 600 16px var(--font); cursor: pointer; display: flex; align-items: center; gap: 10px;
+  touch-action: manipulation;
+}
+#andBtn .sw { width: 34px; height: 20px; border-radius: 10px; background: var(--line); position: relative; transition: background .12s; }
+#andBtn .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--card); transition: transform .12s; }
+#andBtn[aria-pressed="true"] .sw { background: var(--accent); }
+#andBtn[aria-pressed="true"] .sw::after { transform: translateX(14px); }
+[hidden] { display: none !important; }
+.views { display: flex; gap: 10px; }
+.tg {
+  flex: 1; height: 44px; border-radius: 14px; border: 1.5px solid var(--line); background: var(--card);
+  color: var(--muted); font: 600 15px var(--font); cursor: pointer; touch-action: manipulation;
+}
+.tg[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: var(--paper); }
+button:focus-visible, input:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.note { font-size: 12.5px; color: var(--muted); text-align: center; line-height: 1.45; margin: 0; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="views" role="group" aria-label="View">
+    <button class="tg" data-mode="baton" aria-pressed="false">Conductor view</button>
+    <button class="tg" data-mode="linear" aria-pressed="false">Linear</button>
+    <button class="tg" data-mode="both" aria-pressed="true">Both</button>
+  </div>
+
+  <section class="card" id="box" data-mode="both" aria-label="Metronome display">
+    <svg id="stage" viewBox="-1.4 -1.4 2.8 2.8" role="img" aria-label="Conducting cross: beat 1 down, 2 left, 3 right, 4 up">
+      <line class="axis" x1="0" y1="-1" x2="0" y2="1"/>
+      <line class="axis" x1="-1" y1="0" x2="1" y2="0"/>
+      <path class="curve" d="M0 1 Q0 0 -1 0"/>
+      <path class="curve" d="M1 0 Q0 0 0 -1"/>
+      <g id="trail"></g>
+      <circle id="baton" cx="0" cy="1" r="0.075"/>
+      <text class="lbl" id="l1" x="0.13" y="1.22">1</text>
+      <text class="lbl" id="l2" x="-1.22" y="0">2</text>
+      <text class="lbl" id="l3" x="1.22" y="0">3</text>
+      <text class="lbl" id="l4" x="0.13" y="-1.22">4</text>
+    </svg>
+    <div id="big" aria-hidden="true">1</div>
+    <div id="count" aria-label="Count">
+      <div class="chip d" id="c0">1</div><div class="chip and" id="c1">&amp;</div>
+      <div class="chip" id="c2">2</div><div class="chip and" id="c3">&amp;</div>
+      <div class="chip" id="c4">3</div><div class="chip and" id="c5">&amp;</div>
+      <div class="chip" id="c6">4</div><div class="chip and" id="c7">&amp;</div>
+    </div>
+  </section>
+
+  <section class="card" aria-label="Tempo">
+    <div id="tempoRow">
+      <button class="step" id="minus" aria-label="Slower">&minus;</button>
+      <div id="bpmWrap">
+        <input id="bpm" type="number" inputmode="numeric" min="20" max="300" step="1" value="90" aria-label="Tempo in beats per minute">
+        <div id="unit">BPM &middot; <span id="term">Andante</span></div>
+      </div>
+      <button class="step" id="plus" aria-label="Faster">+</button>
+    </div>
+    <input id="slider" type="range" min="20" max="300" step="1" value="90" aria-label="Tempo slider">
+  </section>
+
+  <div class="row">
+    <button id="go">Start</button>
+    <button id="andBtn" aria-pressed="false"><span class="sw"></span>&amp;</button>
+  </div>
+  <p class="note">Space starts and stops. Arrow keys change tempo. On iPhone, turn the silent switch off if you hear nothing.</p>
+</main>
+
+<script>
+(function () {
+  var MIN = 20, MAX = 300;
+  var $ = function (id) { return document.getElementById(id); };
+  var bpmEl = $('bpm'), slider = $('slider'), go = $('go'), andBtn = $('andBtn');
+  var baton = $('baton'), trailG = $('trail'), count = $('count');
+  var S = { bpm: 90, and: false, running: false, idx: 0, next: 0, q: [], ctx: null, timer: 0, raf: 0, wake: null, silent: null };
+
+  try { var saved = JSON.parse(localStorage.getItem('baton-metronome') || '{}');
+    if (saved.bpm >= MIN && saved.bpm <= MAX) S.bpm = saved.bpm;
+    if (saved.and) S.and = true;
+    if (saved.mode === 'baton' || saved.mode === 'linear' || saved.mode === 'both') S.mode = saved.mode; } catch (e) {}
+  S.mode = S.mode || 'both';
+  function save() { try { localStorage.setItem('baton-metronome', JSON.stringify({ bpm: S.bpm, and: S.and, mode: S.mode })); } catch (e) {} }
+
+  /* ---------- Tempo ---------- */
+  var TERMS = [[40,'Grave'],[60,'Largo'],[66,'Larghetto'],[76,'Adagio'],[108,'Andante'],[120,'Moderato'],[156,'Allegro'],[176,'Vivace'],[200,'Presto'],[1e9,'Prestissimo']];
+  function term(b) { for (var i = 0; i < TERMS.length; i++) if (b < TERMS[i][0]) return TERMS[i][1]; return 'Prestissimo'; }
+  function setBpm(v, fromInput) {
+    v = Math.round(Number(v));
+    if (!isFinite(v)) return;
+    v = Math.max(MIN, Math.min(MAX, v));
+    S.bpm = v;
+    if (!fromInput) bpmEl.value = v;
+    slider.value = v;
+    $('term').textContent = term(v);
+    save();
+  }
+  bpmEl.addEventListener('input', function () {
+    var v = Number(bpmEl.value);
+    if (v >= MIN && v <= MAX) setBpm(v, true);
+  });
+  bpmEl.addEventListener('change', function () { setBpm(bpmEl.value || S.bpm); });
+  bpmEl.addEventListener('keydown', function (e) { if (e.key === 'Enter') { setBpm(bpmEl.value || S.bpm); bpmEl.blur(); } });
+  slider.addEventListener('input', function () { setBpm(slider.value); });
+
+  function holdRepeat(btn, delta) {
+    var t1, t2;
+    function stop() { clearTimeout(t1); clearInterval(t2); }
+    btn.addEventListener('pointerdown', function (e) {
+      e.preventDefault(); setBpm(S.bpm + delta);
+      t1 = setTimeout(function () { t2 = setInterval(function () { setBpm(S.bpm + delta); }, 70); }, 400);
+    });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (n) { btn.addEventListener(n, stop); });
+    btn.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setBpm(S.bpm + delta); } });
+  }
+  holdRepeat($('minus'), -1);
+  holdRepeat($('plus'), 1);
+
+  andBtn.addEventListener('click', function () {
+    S.and = !S.and; andBtn.setAttribute('aria-pressed', S.and); count.classList.toggle('show-and', S.and); save();
+  });
+
+  /* ---------- View mode: baton | linear | both ---------- */
+  var tgs = document.querySelectorAll('.tg');
+  function applyMode() {
+    $('box').setAttribute('data-mode', S.mode);
+    for (var i = 0; i < tgs.length; i++) tgs[i].setAttribute('aria-pressed', tgs[i].getAttribute('data-mode') === S.mode);
+  }
+  for (var ti = 0; ti < tgs.length; ti++) tgs[ti].addEventListener('click', function () {
+    S.mode = this.getAttribute('data-mode'); applyMode(); save();
+  });
+
+  /* ---------- Sound ---------- */
+  function tone(t, o) {
+    var c = S.ctx, osc = c.createOscillator(), g = c.createGain();
+    osc.type = o.type; osc.frequency.setValueAtTime(o.f, t);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(o.g, t + 0.003);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + o.d);
+    osc.connect(g); g.connect(c.destination);
+    osc.start(t); osc.stop(t + o.d + 0.02);
+  }
+  var SND = {
+    down:  { type: 'triangle', f: 1568, g: 0.9,  d: 0.09 },  /* beat 1: higher, brighter */
+    beat:  { type: 'triangle', f: 1047, g: 0.65, d: 0.07 },  /* beats 2-4 */
+    and:   { type: 'sine',     f: 659,  g: 0.16, d: 0.05 }   /* soft, muted */
+  };
+
+  function schedule() {
+    var c = S.ctx, spb = 60 / S.bpm, half = spb / 2;
+    while (S.next < c.currentTime + 0.15) {
+      var i = S.idx % 8;
+      if (i % 2 === 0) tone(S.next, i === 0 ? SND.down : SND.beat);
+      else if (S.and) tone(S.next, SND.and);
+      S.q.push({ t: S.next, i: i, d: half });
+      S.next += half; S.idx++;
+    }
+  }
+
+  /* ---------- Baton path ---------- */
+  /* beat 1 bottom, 2 left, 3 right, 4 top. 1>2 and 3>4 curve toward the centre; 2>3 and 4>1 are straight. */
+  function quad(p0, c, p1, t) {
+    var u = 1 - t;
+    return [u*u*p0[0] + 2*u*t*c[0] + t*t*p1[0], u*u*p0[1] + 2*u*t*c[1] + t*t*p1[1]];
+  }
+  var P1 = [0, 1], P2 = [-1, 0], P3 = [1, 0], P4 = [0, -1], O = [0, 0];
+  function pos(beat) {           /* beat: 0..4 continuous, 0 = on beat 1 */
+    var seg = Math.floor(beat) % 4, t = beat - Math.floor(beat);
+    if (seg === 0) return quad(P1, O, P2, t);
+    if (seg === 1) return [P2[0] + (P3[0]-P2[0])*t, 0];
+    if (seg === 2) return quad(P3, O, P4, t);
+    return [0, P4[1] + (P1[1]-P4[1])*t];
+  }
+
+  var TRAIL = 12, trail = [];
+  for (var k = 0; k < TRAIL; k++) {
+    var ci = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    ci.setAttribute('class', 'trail'); ci.setAttribute('r', 0.075 * (1 - k / (TRAIL + 2)));
+    ci.setAttribute('opacity', 0.28 * (1 - k / TRAIL)); trailG.appendChild(ci); trail.push(ci);
+  }
+  var hist = [];
+  var chips = [], i0;
+  for (i0 = 0; i0 < 8; i0++) chips.push($('c' + i0));
+  var lbls = [$('l1'), $('l2'), $('l3'), $('l4')];
+  var shown = -1;
+
+  function showAt(b, idx) {
+    var p = pos(b);
+    baton.setAttribute('cx', p[0]); baton.setAttribute('cy', p[1]);
+    hist.unshift(p); if (hist.length > TRAIL) hist.pop();
+    for (var k = 0; k < TRAIL; k++) {
+      var h = hist[k] || p; trail[k].setAttribute('cx', h[0]); trail[k].setAttribute('cy', h[1]);
+    }
+    if (idx !== shown) {
+      shown = idx;
+      for (var j = 0; j < 8; j++) chips[j].classList.toggle('on', j === idx);
+      for (var m = 0; m < 4; m++) lbls[m].classList.toggle('on', idx >= 0 && idx === m * 2);
+      var isDown = idx === 0;
+      baton.classList.toggle('d', isDown); lbls[0].classList.toggle('d', true);
+      var big = $('big');
+      big.textContent = idx < 0 ? '1' : (idx % 2 ? '&' : (idx / 2 + 1));
+      big.className = idx < 0 ? '' : 'on' + (isDown ? ' d' : '');
+    }
+  }
+
+  function frame() {
+    if (!S.running) return;
+    var c = S.ctx, lat = (c.outputLatency || 0) + (c.baseLatency || 0), now = c.currentTime - lat;
+    while (S.q.length > 2 && S.q[1].t <= now) S.q.shift();
+    var e = null;
+    for (var j = 0; j < S.q.length; j++) { if (S.q[j].t <= now) e = S.q[j]; else break; }
+    if (e) {
+      var f = Math.min(1, Math.max(0, (now - e.t) / e.d));
+      showAt((e.i + f) / 2, e.i);
+    }
+    S.raf = requestAnimationFrame(frame);
+  }
+
+  /* ---------- Start / stop ---------- */
+  function silentWav() {
+    var n = 8000, b = new Uint8Array(44 + n), v = new DataView(b.buffer);
+    function s(o, t) { for (var i = 0; i < t.length; i++) b[o + i] = t.charCodeAt(i); }
+    s(0, 'RIFF'); v.setUint32(4, 36 + n, true); s(8, 'WAVEfmt '); v.setUint32(16, 16, true);
+    v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 8000, true); v.setUint32(28, 8000, true);
+    v.setUint16(32, 1, true); v.setUint16(34, 8, true); s(36, 'data'); v.setUint32(40, n, true);
+    for (var i = 0; i < n; i++) b[44 + i] = 128;
+    return URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
+  }
+
+  function start() {
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) { go.textContent = 'Audio not supported'; return; }
+    if (!S.ctx) S.ctx = new AC({ latencyHint: 'interactive' });
+    S.ctx.resume();
+    try { /* lets iPhone play WebAudio even with the silent switch on */
+      if (!S.silent) { S.silent = new Audio(silentWav()); S.silent.loop = true; S.silent.setAttribute('playsinline', ''); }
+      var pr = S.silent.play(); if (pr && pr.catch) pr.catch(function () {});
+    } catch (e) {}
+    try { if (navigator.wakeLock) navigator.wakeLock.request('screen').then(function (w) { S.wake = w; }).catch(function () {}); } catch (e) {}
+    S.running = true; S.idx = 0; S.q = []; hist = []; shown = -1;
+    S.next = S.ctx.currentTime + 0.12;
+    schedule(); S.timer = setInterval(schedule, 25);
+    go.textContent = 'Stop'; go.classList.add('running');
+    S.raf = requestAnimationFrame(frame);
+  }
+  function stop() {
+    S.running = false; clearInterval(S.timer); cancelAnimationFrame(S.raf);
+    try { if (S.silent) S.silent.pause(); } catch (e) {}
+    try { if (S.wake) { S.wake.release(); S.wake = null; } } catch (e) {}
+    go.textContent = 'Start'; go.classList.remove('running');
+    hist = []; shown = -2; showAt(0, -1);
+  }
+  function toggle() { S.running ? stop() : start(); }
+  go.addEventListener('click', toggle);
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && S.running) { S.ctx.resume(); if (!S.wake && navigator.wakeLock) navigator.wakeLock.request('screen').then(function (w) { S.wake = w; }).catch(function () {}); }
+  });
+  document.addEventListener('keydown', function (e) {
+    var inField = e.target && e.target.tagName === 'INPUT' && e.target.type === 'number';
+    if (e.code === 'Space' && !(e.target && e.target.tagName === 'BUTTON')) { e.preventDefault(); toggle(); }
+    else if (!inField && e.key === 'ArrowUp') { e.preventDefault(); setBpm(S.bpm + (e.shiftKey ? 5 : 1)); }
+    else if (!inField && e.key === 'ArrowDown') { e.preventDefault(); setBpm(S.bpm - (e.shiftKey ? 5 : 1)); }
+  });
+
+  /* init */
+  setBpm(S.bpm);
+  andBtn.setAttribute('aria-pressed', S.and); count.classList.toggle('show-and', S.and);
+  applyMode();
+  showAt(0, -1);
+})();
+</script>
+</body>
+</html>
